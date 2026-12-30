@@ -139,6 +139,7 @@ public:
 private:
     void create_ui();
     void update_auto_actions();
+    bool allows_display_sleep() const;
     bool can_shift_display() const;
     
     // State-specific update methods

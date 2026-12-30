@@ -99,8 +99,9 @@ void DisplayManager::update() {
     if (!initialized) return;
     
     touch_driver.update();
+    update_sleep();
     const auto touch = touch_driver.get_touch_data();
-    if (pixel_shift_.update(millis(), pixel_shift_allowed_ && !touch.pressed &&
+    if (pixel_shift_.update(millis(), pixel_shift_allowed_ && !sleeping_ && !touch.pressed &&
                             touch_driver.get_ms_since_last_touch() >= 1000)) {
         const auto shift = pixel_shift_.offset();
         if (shift.x > 0) gfx_device->fillRect(0, 0, shift.x, screen_height, RGB565_BLACK);
@@ -110,6 +111,17 @@ void DisplayManager::update() {
         lv_obj_invalidate(lv_screen_active());
     }
     lv_timer_handler();
+}
+
+void DisplayManager::update_sleep() {
+    const bool next = sleep_policy_.update(millis(), idle_allowed_,
+        touch_driver.is_pressed(), weight_activity_, sleep_timeout_ms_);
+    if (next == sleeping_) return;
+    // DISPOFF/DISPON keep controller RAM and touch alive, without the120ms
+    // delay of displayOff()/displayOn(). Existing dimming controls brightness.
+    bus->sendCommand(next ? CO5300_C_DISPOFF : CO5300_C_DISPON);
+    sleeping_ = next;
+    if (!next) lv_obj_invalidate(lv_screen_active());
 }
 
 // Update the refresh area to be full width
@@ -123,6 +135,7 @@ void DisplayManager::display_rounder_cb(lv_event_t* e) {
 
 void DisplayManager::display_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
     if (!g_display_manager || !g_display_manager->gfx_device) return;
+    if (g_display_manager->sleeping_) { lv_display_flush_ready(disp); return; }
     
     const int source_width = lv_area_get_width(area);
     oled::Point offset{};
@@ -156,6 +169,11 @@ void DisplayManager::touchpad_read_cb(lv_indev_t* indev, lv_indev_data_t* data) 
     if (!g_display_manager) return;
     
     TouchData touch = g_display_manager->touch_driver.get_touch_data();
+    // Swallow press, hold and release of the gesture which only wakes the panel.
+    if (!g_display_manager->sleep_policy_.allow_touch(touch.pressed)) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
     if (touch.pressed) {
         data->state = LV_INDEV_STATE_PRESSED;
         oled::Point shift{}, point{};

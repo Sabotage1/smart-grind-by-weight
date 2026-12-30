@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import subprocess,tempfile
 base=Path(__file__).resolve().parents[1]
@@ -10,6 +11,7 @@ code=r'''
 #include <cstring>
 #include <iostream>
 #include "pixel_shift.h"
+#include "display_sleep_policy.h"
 #define LV_COLOR_16_SWAP 0
 struct lv_display_t{};
 struct lv_indev_t{};
@@ -33,6 +35,7 @@ struct Gfx{
 struct DisplayManager{
  Gfx* gfx_device;uint16_t* dma_staging_buffer;int dma_staging_rows=16,screen_width=280,screen_height=456;
  oled::PixelShift pixel_shift_;
+ DisplaySleepPolicy sleep_policy_;bool sleeping_=false;
  Touch touch_driver;
  static void display_flush_cb(lv_display_t*,const lv_area_t*,uint8_t*);
  static void touchpad_read_cb(lv_indev_t*,lv_indev_data_t*);
@@ -77,5 +80,5 @@ int main(){
 '''
 with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp)/'shift.cpp';p.write_text(code);exe=Path(tmp)/'shift'
- subprocess.run(['clang++','-std=c++17','-fsanitize=address,undefined','-I'+str(base/'src/hardware'),str(p),'-o',str(exe)],check=True)
+ subprocess.run(['clang++','-std=c++17','-fsanitize='+os.environ.get('TEST_SANITIZERS','address,undefined'),'-I'+str(base/'src/hardware'),str(p),'-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)

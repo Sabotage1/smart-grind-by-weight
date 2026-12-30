@@ -1,3 +1,4 @@
+#include "../../system/weight_wake_settings.h"
 #include "menu_screen.h"
 #include <Arduino.h>
 #include <algorithm>
@@ -34,6 +35,9 @@ void MenuScreen::create(BluetoothManager* bluetooth, GrindController* grind_ctrl
     lv_obj_set_style_bg_opa(screen, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(screen, 0, 0);
     lv_obj_set_style_pad_all(screen, 0, 0);
+    // Menu pages own scrolling; opening the floating sleep list must not move the root.
+    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
 
     visible = false;
     scale_active = false;
@@ -93,7 +97,10 @@ void MenuScreen::create_menu_ui() {
     // Get and style the chevron first
     lv_obj_t* back_chevron = lv_menu_get_main_header_back_button(menu);
     lv_obj_set_style_text_font(back_chevron, &lv_font_montserrat_32, 0);
-    lv_obj_set_ext_click_area(back_chevron, 200);
+    // A200px expansion intercepts the sleep picker/list on the small panel.
+    lv_obj_set_width(back_chevron, 56);
+    lv_obj_set_style_min_height(back_chevron, 64, 0);
+    lv_obj_set_ext_click_area(back_chevron, 8);
     lv_obj_set_style_text_color(back_chevron, lv_color_hex(THEME_COLOR_TEXT_SECONDARY), 0);
     lv_obj_set_style_min_height(back_chevron, title_target_height, 0);
     lv_obj_set_style_pad_top(back_chevron, title_padding, 0);
@@ -303,6 +310,65 @@ void MenuScreen::create_display_page(lv_obj_t* parent) {
 
     create_slider_row(parent, "Brightness", &brightness_normal_label, &brightness_normal_slider);
     create_slider_row(parent, "Screensaver", &brightness_screensaver_label, &brightness_screensaver_slider, lv_color_hex(THEME_COLOR_WARNING));
+
+    create_description_label(parent, "Display sleep");
+    auto* sleep = lv_dropdown_create(parent);
+    lv_dropdown_set_options(sleep, "Off\n1 minute\n2 minutes\n5 minutes\n10 minutes\n15 minutes\n30 minutes\n60 minutes");
+    lv_obj_set_size(sleep, 260, 88);
+    lv_obj_set_style_text_font(sleep, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_pad_ver(sleep, 28, 0);
+    lv_obj_set_style_bg_color(sleep, lv_color_hex(THEME_COLOR_NEUTRAL), 0);
+    lv_obj_set_style_text_color(sleep, lv_color_hex(THEME_COLOR_TEXT_PRIMARY), 0);
+    lv_obj_set_style_border_width(sleep, 0, 0);
+    lv_obj_remove_flag(sleep, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    auto* list = lv_dropdown_get_list(sleep);
+    lv_obj_add_flag(list, LV_OBJ_FLAG_FLOATING);
+    lv_obj_remove_flag(list, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    lv_obj_set_style_text_font(list, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_line_space(list, 48, 0);
+    lv_obj_set_style_max_height(list, 340, 0);
+    Preferences sleep_prefs;
+    sleep_prefs.begin("brightness", true);
+    const uint32_t saved = sleep_prefs.getUInt("sleep_min", 5);
+    sleep_prefs.end();
+    const uint32_t choices[] = {0,1,2,5,10,15,30,60};
+    unsigned selected = 3;
+    for (unsigned i = 0; i < 8; ++i) if (choices[i] == saved) selected = i;
+    lv_dropdown_set_selected(sleep, selected);
+    lv_obj_add_event_cb(sleep, [](lv_event_t* e) {
+        const uint32_t choices[] = {0,1,2,5,10,15,30,60};
+        const unsigned index = lv_dropdown_get_selected(lv_event_get_target_obj(e));
+        if (index >= 8) return;
+        auto* self = static_cast<MenuScreen*>(lv_event_get_user_data(e));
+        Preferences prefs;
+        prefs.begin("brightness", false);
+        prefs.putUInt("sleep_min", choices[index]); prefs.end();
+        self->hardware_manager->get_display()->set_sleep_timeout(choices[index] * 60000);
+    }, LV_EVENT_VALUE_CHANGED, this);
+    create_description_label(parent, "Touch or place a cup to wake. The first touch only wakes the display.");
+    create_description_label(parent, "Wake threshold");
+    auto* wake = lv_dropdown_create(parent);
+    lv_obj_set_size(wake, 260, 88);
+    lv_obj_set_style_text_font(wake, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_pad_ver(wake, 28, 0);
+    lv_obj_set_style_bg_color(wake, lv_color_hex(THEME_COLOR_NEUTRAL), 0);
+    lv_obj_set_style_text_color(wake, lv_color_hex(THEME_COLOR_TEXT_PRIMARY), 0);
+    lv_obj_remove_flag(wake, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    auto* wake_list = lv_dropdown_get_list(wake);
+    lv_obj_add_flag(wake_list, LV_OBJ_FLAG_FLOATING);
+    lv_obj_remove_flag(wake_list, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    lv_obj_set_style_text_font(wake_list, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_line_space(wake_list, 48, 0);
+    lv_obj_set_style_max_height(wake_list, 340, 0);
+    lv_dropdown_set_options(wake, "1 g\n2 g\n3 g\n4 g\n5 g");
+    lv_dropdown_set_selected(wake, WeightWakeSettings::get() - 1);
+    lv_obj_add_event_cb(wake, [](lv_event_t* e) {
+        auto* picker = lv_event_get_target_obj(e);
+        WeightWakeSettings::save(lv_dropdown_get_selected(picker) + 1);
+        lv_dropdown_set_selected(picker, WeightWakeSettings::get() - 1);
+    }, LV_EVENT_VALUE_CHANGED, nullptr);
+    create_description_label(parent, "1 g: more sensitive. 5 g: less sensitive.");
+
 
     // Register events for the sliders (done here because widgets are created lazily)
     using ET = EventBridgeLVGL::EventType;

@@ -2,6 +2,7 @@
 #include <Arduino_GFX_Library.h>
 #include <lvgl.h>
 #include "touch_driver.h"
+#include "display_sleep_policy.h"
 #include "pixel_shift.h"
 #include "../config/constants.h"
 
@@ -20,6 +21,10 @@ private:
     uint32_t screen_height;
     uint32_t buffer_size;
     bool initialized;
+    DisplaySleepPolicy sleep_policy_;
+    bool sleeping_ = false, idle_allowed_ = false, weight_activity_ = false;
+    uint32_t sleep_timeout_ms_ = 300000;
+    void update_sleep();
     oled::PixelShift pixel_shift_;
     bool pixel_shift_allowed_ = false;
 
@@ -27,6 +32,10 @@ public:
     void init();
     void update();
     void set_brightness(float brightness);
+    void set_sleep_timeout(uint32_t ms) { sleep_timeout_ms_ = ms; }
+    void allow_sleep(bool allowed) { idle_allowed_ = allowed; }
+    void set_weight_activity(bool active) { weight_activity_ = active; }
+    bool is_sleeping() const { return sleeping_; }
     void allow_pixel_shift(bool allowed) { pixel_shift_allowed_ = allowed; }
     
     uint32_t get_width() const { return screen_width; }

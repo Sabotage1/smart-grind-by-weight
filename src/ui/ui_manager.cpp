@@ -54,6 +54,13 @@ void UIManager::init(HardwareManager* hw_mgr, StateMachine* sm,
         initial_brightness = menu_controller_->get_normal_brightness();
     }
     hardware_manager->get_display()->set_brightness(initial_brightness);
+    Preferences sleep_prefs;
+    sleep_prefs.begin("brightness", true);
+    const uint32_t minutes = sleep_prefs.getUInt("sleep_min", 5);
+    sleep_prefs.end();
+    const bool valid = minutes == 0 || minutes == 1 || minutes == 2 || minutes == 5 ||
+        minutes == 10 || minutes == 15 || minutes == 30 || minutes == 60;
+    hardware_manager->get_display()->set_sleep_timeout((valid ? minutes : 5) * 60000);
     
     // Register grind event callback
     grind_controller->set_ui_event_callback(GrindingUIController::dispatch_event);
@@ -118,6 +125,8 @@ void UIManager::update() {
     if (!initialized) return;
 
     hardware_manager->get_display()->allow_pixel_shift(can_shift_display());
+
+    hardware_manager->get_display()->allow_sleep(allows_display_sleep());
 
     // Update diagnostics controller
     if (diagnostics_controller_) {
@@ -191,6 +200,17 @@ bool UIManager::can_shift_display() const {
     auto* motor = hardware_manager->get_grinder();
     return !(motor && motor->is_grinding()) &&
         !(bluetooth_manager && bluetooth_manager->is_updating());
+}
+
+bool UIManager::allows_display_sleep() const {
+    if (!state_machine || !grind_controller || !hardware_manager) return false;
+    const auto state = state_machine->get_current_state();
+    if (state != UIState::READY && state != UIState::MENU &&
+        state != UIState::GRIND_COMPLETE && state != UIState::GRIND_TIMEOUT) return false;
+    if (!grind_controller->allows_idle_ui_updates()) return false;
+    auto* motor = hardware_manager->get_grinder();
+    if ((motor && motor->is_grinding()) || (bluetooth_manager && bluetooth_manager->is_updating())) return false;
+    return state != UIState::MENU || !menu_screen.is_scale_page_active();
 }
 
 void UIManager::switch_to_state(UIState new_state) {

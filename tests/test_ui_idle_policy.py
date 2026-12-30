@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import tempfile,subprocess
 base=Path(__file__).resolve().parents[1]
@@ -22,8 +23,9 @@ struct Grind{GrindPhase phase=GrindPhase::IDLE;int acknowledgements=0;GrindPhase
  void return_to_idle(){phase=GrindPhase::IDLE;++acknowledgements;}
 };
 struct Bluetooth{bool updating=false;bool is_updating(){return updating;}};
+struct Menu{bool scale=false;bool is_scale_page_active()const{return scale;}};
 struct UIManager{Hardware* hardware_manager;StateMachine* state_machine;Profile* profile_controller;Grind* grind_controller;Bluetooth* bluetooth_manager;int current_tab=1,navigations=0;
-bool can_shift_display()const;
+Menu menu_screen;bool can_shift_display()const;bool allows_display_sleep()const;
 };
 ''' +(base/'src/system/state_machine.cpp').read_text().replace('#include "state_machine.h"','').replace('#include <Arduino.h>','')+methods+r'''
 int main(){Hardware hw;StateMachine state;Profile profile;Grind grind;Bluetooth ble;UIManager ui{&hw,&state,&profile,&grind,&ble};
@@ -31,12 +33,13 @@ for(int s=0;s<=static_cast<int>(UIState::OTA_UPDATE_FAILED);++s)for(int p=0;p<=s
  const auto screen=static_cast<UIState>(s);state.init(screen);grind.phase=static_cast<GrindPhase>(p);hw.motor.running=motor;ble.updating=ota;
  const bool idle_screen=screen==UIState::READY||screen==UIState::MENU||screen==UIState::GRIND_COMPLETE||screen==UIState::GRIND_TIMEOUT;
  const bool safe=idle_screen&&grind.allows_idle_ui_updates()&&!motor&&!ota;
-assert(ui.can_shift_display()==safe);
+assert(ui.can_shift_display()==safe);assert(ui.allows_display_sleep()==safe);
+ui.menu_screen.scale=true;assert(ui.allows_display_sleep()==(safe&&screen!=UIState::MENU));ui.menu_screen.scale=false;
 }
  std::cout<<"PASS: actual UI state/phase guard across all screens, phases, motor and OTA states\n";
 }
 '''
 with tempfile.TemporaryDirectory() as d:
  p=Path(d)/'policy.cpp';p.write_text(code);exe=Path(d)/'policy'
- subprocess.run(['clang++','-std=c++17','-fsanitize=address,undefined',str(p),'-o',str(exe)],check=True)
+ subprocess.run(['clang++','-std=c++17','-fsanitize='+os.environ.get('TEST_SANITIZERS','address,undefined'),str(p),'-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
